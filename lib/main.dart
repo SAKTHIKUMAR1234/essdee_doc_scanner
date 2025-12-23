@@ -1,0 +1,31 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_dotenv/flutter_dotenv.dart';
+import 'package:provider/provider.dart';
+import 'package:essdee_scanner/providers/connection_provider.dart';
+import 'package:essdee_scanner/ui/theme.dart';
+import 'package:essdee_scanner/config/app_router.dart';
+import 'package:essdee_scanner/config/globals.dart';
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await dotenv.load();
+  runApp(const MyApp());
+}
+
+class MyApp extends StatelessWidget {
+  const MyApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MultiProvider(
+      providers: [ChangeNotifierProvider(create: (_) => ConnectionProvider())],
+      child: MaterialApp.router(
+        scaffoldMessengerKey: scaffoldMessengerKey,
+        title: 'Essdee Scanner',
+        theme: AppTheme.darkTheme,
+        routerConfig: appRouter,
+        debugShowCheckedModeBanner: false,
+      ),
+    );
+  }
+}
