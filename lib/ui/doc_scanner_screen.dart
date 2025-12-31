@@ -113,15 +113,18 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
       debugPrint("DocScanner: Processed size: ${compressedBytes.length} bytes");
       final base64Image = base64Encode(compressedBytes);
 
-      // Send via WebRTC
       final provider = Provider.of<ConnectionProvider>(context, listen: false);
-      await provider.sendData(
+      final success = await provider.sendData(
         jsonEncode({
           'type': 'document',
           'format': 'image/jpeg',
           'data': base64Image,
         }),
       );
+
+      if (!success) {
+        throw Exception("Failed to send data (Connection lost?)");
+      }
     } catch (e) {
       debugPrint("Processing or Sending Error: $e");
       rethrow;

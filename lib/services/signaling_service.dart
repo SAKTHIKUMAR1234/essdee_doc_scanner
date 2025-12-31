@@ -51,10 +51,12 @@ class SignalingService {
               ? jsonDecode(response['message'])
               : response['message'];
           for (var signal in signals) {
-            if (signal.runtimeType == String) {
-              _messageController.add(jsonDecode(signal));
-            } else {
-              _messageController.add(signal);
+            if (!_messageController.isClosed) {
+              if (signal.runtimeType == String) {
+                _messageController.add(jsonDecode(signal));
+              } else {
+                _messageController.add(signal);
+              }
             }
           }
         }
@@ -62,6 +64,7 @@ class SignalingService {
         debugPrint("Polling error: $e");
         await Future.delayed(const Duration(seconds: 2));
       }
+      await Future.delayed(const Duration(milliseconds: 500));
     }
   }
 

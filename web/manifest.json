@@ -1,6 +1,6 @@
 {
-    "name": "essdee_scanner",
-    "short_name": "essdee_scanner",
+    "name": "Essdee Scanner",
+    "short_name": "Essdee Scanner",
     "start_url": ".",
     "display": "standalone",
     "background_color": "#0175C2",
