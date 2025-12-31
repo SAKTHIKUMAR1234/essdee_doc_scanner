@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:qr_code_scanner_plus/qr_code_scanner_plus.dart';
 import 'package:provider/provider.dart';
+import '../services/http_service.dart';
 import '../providers/connection_provider.dart';
 
 class ScannerScreen extends StatefulWidget {
@@ -30,43 +31,62 @@ class _ScannerScreenState extends State<ScannerScreen> {
 
   void _onQRViewCreated(QRViewController controller) {
     this.controller = controller;
-    controller.scannedDataStream.listen((scanData) {
+    controller.scannedDataStream.listen((scanData) async {
       if (_isProcessing) return;
-      _handleCode(scanData.code);
+      await _handleCode(scanData.code);
     });
   }
 
-  void _handleCode(String? rawValue) {
+  Future<void> _handleCode(String? rawValue) async {
+    // Added async keyword
     if (rawValue == null || _isProcessing) return;
 
     try {
       final Map<String, dynamic> data = jsonDecode(rawValue);
 
-      if (data['device_type'] != 'web') {
+      final String? roomId = data['r'] ?? data['room'];
+      final String? url = data['u'] ?? data['server_url'];
+      final String? deviceType = data['dt'] ?? data['device_type'];
+
+      if (deviceType != 'web') {
         _showError('Invalid QR format: not a web client');
         return;
       }
 
-      if (data.containsKey('server_url') && data.containsKey('room')) {
+      if (url != null && roomId != null) {
         setState(() {
           _isProcessing = true;
         });
 
-        // Stop camera before processing
         controller?.pauseCamera();
 
-        final String url = data['server_url'];
-        final String roomId = data['room'];
-        final List<dynamic>? iceServers = data['ice_servers'];
+        try {
+          final iceResponse = await HttpService().get(
+            "$url/api/method/frappe_tools.api.doc_scanner.get_ice_servers",
+            {},
+          );
 
-        final connectionProvider = Provider.of<ConnectionProvider>(
-          context,
-          listen: false,
-        );
-        connectionProvider.connect(url, roomId, iceServers: iceServers);
+          List<dynamic>? iceServers;
+          if (iceResponse != null && iceResponse['message'] != null) {
+            iceServers = iceResponse['message'];
+          }
 
-        if (mounted) {
-          context.pop();
+          final connectionProvider = Provider.of<ConnectionProvider>(
+            context,
+            listen: false,
+          );
+          connectionProvider.connect(url, roomId, iceServers: iceServers);
+
+          if (mounted) {
+            context.pop();
+          }
+        } catch (e) {
+          debugPrint("Failed to fetch ICE servers: $e");
+          _showError('Connection failed: Could not fetch setup details');
+          setState(() {
+            _isProcessing = false;
+          });
+          controller?.resumeCamera();
         }
         return;
       } else {
