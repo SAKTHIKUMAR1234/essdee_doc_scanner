@@ -28,7 +28,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         documentFormat: DocumentFormat.jpeg,
         mode: ScannerMode.full,
         isGalleryImport: true,
-        pageLimit: 1000,
+        pageLimit: 1,
       ),
     );
     WidgetsBinding.instance.addPostFrameCallback((_) {
