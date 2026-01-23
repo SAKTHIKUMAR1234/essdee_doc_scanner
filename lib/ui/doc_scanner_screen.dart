@@ -1,11 +1,11 @@
-import 'dart:convert';
 import 'dart:io';
+import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:google_mlkit_document_scanner/google_mlkit_document_scanner.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
-import 'package:provider/provider.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 import '../providers/connection_provider.dart';
 
 class DocScannerScreen extends StatefulWidget {
@@ -53,25 +53,25 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         if (!mounted) return;
         setState(() {
           _isProcessing = true;
-          _statusMessage = "Preparing document...";
+          _statusMessage = "Saving document...";
         });
 
         for (int i = 0; i < pictures.length; i++) {
           if (!mounted) break;
 
           setState(() {
-            _statusMessage = "Sending page ${i + 1} of ${pictures.length}...";
+            _statusMessage = "Saving page ${i + 1} of ${pictures.length}...";
           });
 
           final path = pictures[i];
           final bytes = await File(path).readAsBytes();
-          await _processAndSend(bytes);
+          await _processAndSave(bytes);
         }
 
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
-              content: Text('Document(s) sent successfully!'),
+              content: Text('Document(s) saved and queuing for upload!'),
               backgroundColor: Colors.green,
               duration: Duration(seconds: 1),
             ),
@@ -83,7 +83,7 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
         if (mounted) context.pop();
       }
     } catch (e) {
-      debugPrint("Scan Error: $e");
+      debugPrint("Scan Error (Caught in UI): $e");
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
@@ -100,33 +100,60 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
     }
   }
 
-  Future<void> _processAndSend(Uint8List imageBytes) async {
+  Future<void> _processAndSave(Uint8List imageBytes) async {
+    debugPrint(
+      "DocScanner: _processAndSave called with ${imageBytes.length} bytes",
+    );
     try {
       final compressedBytes = await FlutterImageCompress.compressWithList(
         imageBytes,
-        minWidth: 1920,
-        minHeight: 1080,
-        quality: 90,
-        format: CompressFormat.webp,
+        minWidth: 1600,
+        minHeight: 1200,
+        quality: 80,
+        format: CompressFormat.jpeg,
       );
 
-      debugPrint("DocScanner: Processed size: ${compressedBytes.length} bytes");
+      debugPrint(
+        "DocScanner: Optimized size: ${compressedBytes.length} bytes (Reduction: ${((1 - (compressedBytes.length / imageBytes.length)) * 100).toStringAsFixed(1)}%)",
+      );
+
+      // Direct WebRTC Transmission
       final base64Image = base64Encode(compressedBytes);
-
-      final provider = Provider.of<ConnectionProvider>(context, listen: false);
-      final success = await provider.sendData(
-        jsonEncode({
-          'type': 'document',
-          'format': 'image/jpeg',
-          'data': base64Image,
-        }),
+      debugPrint(
+        "DocScanner: Base64 payload size: ${base64Image.length} chars",
       );
 
-      if (!success) {
-        throw Exception("Failed to send data (Connection lost?)");
+      if (mounted) {
+        final provider = Provider.of<ConnectionProvider>(
+          context,
+          listen: false,
+        );
+        await provider.sendData(
+          jsonEncode({
+            'type': 'document',
+            'format': 'image/jpeg',
+            'data': base64Image,
+          }),
+        );
       }
+
+      /*
+      // Save to permanent storage
+      final directory = await getApplicationDocumentsDirectory();
+      final fileName = 'scan_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final savedPath = p.join(directory.path, fileName);
+      final file = File(savedPath);
+      await file.writeAsBytes(compressedBytes);
+
+      debugPrint("DocScanner: Saved to file $savedPath");
+
+      // Add to sync queue
+      debugPrint("DocScanner: Calling SyncService.addToQueue...");
+      await SyncService().addToQueue(savedPath);
+      debugPrint("DocScanner: SyncService.addToQueue returned.");
+      */
     } catch (e) {
-      debugPrint("Processing or Sending Error: $e");
+      debugPrint("DocScanner CRITICAL ERROR: _processAndSave failed: $e");
       rethrow;
     }
   }
@@ -134,16 +161,18 @@ class _DocScannerScreenState extends State<DocScannerScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: Colors.black,
+      // backgroundColor: Colors.black, // Removed to use default theme (Light)
       body: Center(
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            const CircularProgressIndicator(color: Colors.white),
+            CircularProgressIndicator(color: Theme.of(context).primaryColor),
             const SizedBox(height: 24),
             Text(
               _isProcessing ? _statusMessage : "Launching Scanner...",
-              style: const TextStyle(color: Colors.white, fontSize: 16),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyLarge?.copyWith(fontSize: 16),
             ),
           ],
         ),

@@ -22,6 +22,10 @@ class ConnectionProvider with ChangeNotifier {
   StreamSubscription? _rtcEventSubscription;
   StreamSubscription? _statusSubscription;
 
+  ConnectionProvider() {
+    // SyncService().setSendCallback(sendData);
+  }
+
   ConnectionStatus get status => _status;
   String? get roomId => _roomId;
   String? get serverUrl => _serverUrl;
@@ -31,7 +35,8 @@ class ConnectionProvider with ChangeNotifier {
       RTCPeerConnectionState.RTCPeerConnectionStateNew;
 
   Future<bool> sendData(String text) async {
-    if (_webRTCService == null) return false;
+    if (_webRTCService == null || _status != ConnectionStatus.connected)
+      return false;
     return await _webRTCService!.sendData(text);
   }
 
@@ -126,6 +131,9 @@ class ConnectionProvider with ChangeNotifier {
           }
           failureTimer?.cancel();
           timeoutTimer?.cancel();
+
+          // Trigger sync when connected
+          // SyncService().processQueue();
         } else if (state ==
             RTCPeerConnectionState.RTCPeerConnectionStateFailed) {
           failureTimer?.cancel();

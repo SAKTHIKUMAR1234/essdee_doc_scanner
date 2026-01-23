@@ -7,6 +7,7 @@ import '../config/globals.dart';
 class HttpService {
   final String? _apiKey;
   final String? _apiSecret;
+  static final http.Client _client = http.Client();
 
   Uri localUrlReplacer(String url) {
     if (Secrets.APP_ENV != 'development') {
@@ -60,7 +61,7 @@ class HttpService {
       }
 
       // debugPrint('HTTP GET: $uri');
-      final response = await http.get(uri, headers: _getHeaders());
+      final response = await _client.get(uri, headers: _getHeaders());
       return _processResponse(response);
     } catch (e) {
       debugPrint('HTTP GET Exception: $e');
@@ -74,7 +75,7 @@ class HttpService {
       final uri = localUrlReplacer(url);
       // debugPrint('HTTP POST: $uri');
       // debugPrint('Payload: ${jsonEncode(data)}');
-      final response = await http.post(
+      final response = await _client.post(
         uri,
         headers: _getHeaders(),
         body: jsonEncode(data),
@@ -106,7 +107,7 @@ class HttpService {
         await http.MultipartFile.fromPath('file', filePath, filename: fileName),
       );
 
-      final streamedResponse = await request.send();
+      final streamedResponse = await _client.send(request);
       final response = await http.Response.fromStream(streamedResponse);
       return _processResponse(response);
     } catch (e) {

@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../ui/home_screen.dart';
 import '../ui/scanner_screen.dart';
 import '../ui/doc_scanner_screen.dart';
+import '../ui/scan_history_screen.dart';
+import '../ui/configuration_screen.dart';
 
 final GoRouter appRouter = GoRouter(
   initialLocation: '/',
@@ -25,7 +27,19 @@ final GoRouter appRouter = GoRouter(
             return const DocScannerScreen();
           },
         ),
+        GoRoute(
+          path: 'history',
+          builder: (BuildContext context, GoRouterState state) {
+            return const ScanHistoryScreen();
+          },
+        ),
       ],
+    ),
+    GoRoute(
+      path: '/configure',
+      builder: (BuildContext context, GoRouterState state) {
+        return const ConfigurationScreen();
+      },
     ),
   ],
 );

@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'package:go_router/go_router.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
+import '../services/scanner_handler.dart';
+import '../services/config_service.dart';
+import '../services/http_service.dart';
 import '../providers/connection_provider.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -15,13 +17,28 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   StreamSubscription? _eventSubscription;
-  bool _isCameraOpen = false;
+  late ScannerHandler _scannerHandler;
+  final TextEditingController _pinController = TextEditingController();
+  bool _isConnecting = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _listenForEvents();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final isConfigured = await ConfigService().isConfigured();
+      if (!isConfigured && mounted) {
+        context.go('/configure');
+        return;
+      }
+
+      if (mounted) {
+        final provider = Provider.of<ConnectionProvider>(
+          context,
+          listen: false,
+        );
+        _scannerHandler = ScannerHandler(provider);
+        _listenForEvents();
+      }
     });
   }
 
@@ -32,15 +49,8 @@ class _HomeScreenState extends State<HomeScreen> {
       if (data['type'] == 'camera') {
         var message = data['message'];
         switch (message) {
-          case 'camera_opened':
-            if (!_isCameraOpen) {
-              _navigateToDocScanner();
-            }
-            break;
-          case 'camera_closed':
-            if (_isCameraOpen) {
-              _navigateToHome();
-            }
+          case 'open_camera':
+            _navigateToDocScanner();
             break;
           default:
             debugPrint('Received unknown camera message: $message');
@@ -52,30 +62,91 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _eventSubscription?.cancel();
+    _pinController.dispose();
     super.dispose();
   }
 
-  void _navigateToHome() {
-    if (_isCameraOpen) {
-      setState(() => _isCameraOpen = false);
+  Future<void> _connectWithPin() async {
+    final pin = _pinController.text.trim();
+    if (pin.length != 4) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Please enter a 4-digit PIN'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+      return;
     }
-    context.go('/');
-  }
 
-  void _navigateToQRScanner() {
-    context.push('/scan');
+    setState(() => _isConnecting = true);
+
+    try {
+      final baseUrl = await ConfigService().getBaseUrl();
+      if (baseUrl == null) {
+        throw Exception('Configuration missing');
+      }
+
+      // 1. Resolve PIN to Room ID
+      final resolveResponse = await HttpService().get(
+        "$baseUrl/api/method/frappe_tools.api.doc_scanner.resolve_pin",
+        {"pin": pin},
+      );
+
+      String? roomId;
+      if (resolveResponse != null && resolveResponse['message'] != null) {
+        roomId = resolveResponse['message'].toString();
+      }
+
+      if (roomId == null || roomId.isEmpty) {
+        throw Exception('Invalid or Expired PIN');
+      }
+
+      // 2. Fetch ICE servers
+      final iceResponse = await HttpService().get(
+        "$baseUrl/api/method/frappe_tools.api.doc_scanner.get_ice_servers",
+        {},
+      );
+
+      List<dynamic>? iceServers;
+      if (iceResponse != null && iceResponse['message'] != null) {
+        iceServers = iceResponse['message'];
+      }
+
+      // 3. Connect using the resolved Room ID
+      if (mounted) {
+        final provider = Provider.of<ConnectionProvider>(
+          context,
+          listen: false,
+        );
+        provider.connect(baseUrl, roomId, iceServers: iceServers);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Connection Failed: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isConnecting = false);
+      }
+    }
   }
 
   void _navigateToDocScanner() {
-    if (!_isCameraOpen) {
-      setState(() => _isCameraOpen = true);
-      context.push('/camera').then((_) {
-        if (mounted) {
-          setState(() => _isCameraOpen = false);
-        }
-      });
-    }
+    _scannerHandler.performScanCycle();
   }
+
+  /*
+  void _navigateToHistory() {
+    context.push('/history');
+  }
+  */
 
   @override
   Widget build(BuildContext context) {
@@ -105,6 +176,24 @@ class _HomeScreenState extends State<HomeScreen> {
           // Since it's a black logo and we are on a light background, no need to tint.
         ),
         actions: [
+          Padding(
+            padding: const EdgeInsets.only(right: 8.0),
+            child: IconButton(
+              icon: const Icon(Icons.settings_rounded),
+              tooltip: 'Settings',
+              onPressed: () => context.push('/configure'),
+            ),
+          ),
+          /*
+          Padding(
+            padding: const EdgeInsets.only(right: 8.0),
+            child: IconButton(
+              icon: const Icon(Icons.history_rounded),
+              tooltip: 'Scan History',
+              onPressed: _navigateToHistory,
+            ),
+          ),
+          */
           if (connectionProvider.status == ConnectionStatus.connected)
             Padding(
               padding: const EdgeInsets.only(right: 12.0),
@@ -138,56 +227,104 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _buildBody(ConnectionProvider provider) {
     switch (provider.status) {
       case ConnectionStatus.disconnected:
-        return Column(
-          children: [
-            const Spacer(),
-            Hero(
-              tag: 'logo_hero',
-              child: Container(
-                padding: const EdgeInsets.all(40),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).primaryColor.withValues(alpha: 0.05),
-                  shape: BoxShape.circle,
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            return SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: IntrinsicHeight(
+                  child: Column(
+                    children: [
+                      const Spacer(),
+                      Hero(
+                        tag: 'logo_hero',
+                        child: Container(
+                          padding: const EdgeInsets.all(40),
+                          decoration: BoxDecoration(
+                            color: Theme.of(
+                              context,
+                            ).primaryColor.withValues(alpha: 0.05),
+                            shape: BoxShape.circle,
+                          ),
+                          child: Icon(
+                            Icons.document_scanner_rounded,
+                            size: 100,
+                            color: Theme.of(context).primaryColor,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 48),
+                      Text(
+                        "Essdee Scanner",
+                        style: Theme.of(context).textTheme.headlineMedium
+                            ?.copyWith(
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -1,
+                              color: Theme.of(context).primaryColor,
+                            ),
+                      ),
+                      const SizedBox(height: 12),
+                      const SizedBox(height: 12),
+                      Text(
+                        "Enter the 4-digit PIN displayed on the web portal.",
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                          color: Theme.of(
+                            context,
+                          ).colorScheme.onSurface.withValues(alpha: 0.5),
+                          height: 1.4,
+                        ),
+                      ),
+                      const Spacer(),
+                      TextField(
+                        controller: _pinController,
+                        keyboardType: TextInputType.number,
+                        maxLength: 4,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineMedium
+                            ?.copyWith(
+                              fontWeight: FontWeight.bold,
+                              letterSpacing: 8,
+                            ),
+                        decoration: InputDecoration(
+                          hintText: "0000",
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: BorderSide.none,
+                          ),
+                          filled: true,
+                          fillColor: Theme.of(context).cardColor,
+                          counterText: "",
+                        ),
+                        onSubmitted: (_) => _connectWithPin(),
+                      ),
+                      const SizedBox(height: 24),
+                      SizedBox(
+                        width: double.infinity,
+                        height: 64,
+                        child: ElevatedButton.icon(
+                          onPressed: _isConnecting ? null : _connectWithPin,
+                          icon: _isConnecting
+                              ? const SizedBox(
+                                  width: 24,
+                                  height: 24,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.login_rounded),
+                          label: Text(
+                            _isConnecting ? "Connecting..." : "Connect",
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 48),
+                    ],
+                  ),
                 ),
-                child: Icon(
-                  Icons.document_scanner_rounded,
-                  size: 100,
-                  color: Theme.of(context).primaryColor,
-                ),
               ),
-            ),
-            const SizedBox(height: 48),
-            Text(
-              "Essdee Scanner",
-              style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                fontWeight: FontWeight.w900,
-                letterSpacing: -1,
-                color: Theme.of(context).primaryColor,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              "Scan and transfer documents to your web portal instantly.",
-              textAlign: TextAlign.center,
-              style: Theme.of(context).textTheme.bodyLarge?.copyWith(
-                color: Theme.of(
-                  context,
-                ).colorScheme.onSurface.withValues(alpha: 0.5),
-                height: 1.4,
-              ),
-            ),
-            const Spacer(),
-            SizedBox(
-              width: double.infinity,
-              height: 64,
-              child: ElevatedButton.icon(
-                onPressed: _navigateToQRScanner,
-                icon: const Icon(Icons.qr_code_scanner_rounded),
-                label: const Text("Connect to Portal"),
-              ),
-            ),
-            const SizedBox(height: 48),
-          ],
+            );
+          },
         );
 
       case ConnectionStatus.connecting:
@@ -260,7 +397,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   const SizedBox(width: 10),
                   Flexible(
                     child: Text(
-                      "Room ID: ${provider.roomId}",
+                      "Connected (Room: ${provider.roomId})",
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 14,

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_description">Essdee Scanner Automation Service. This service allows the app to automate parts of the scanning process.</string>
+</resources>

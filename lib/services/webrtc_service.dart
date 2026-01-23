@@ -101,8 +101,9 @@ class WebRTCService {
     'iceServers': [], // Will be populated dynamically
     'sdpSemantics': 'unified-plan',
     'iceTransportPolicy': 'all',
-    'iceCandidatePoolSize': 1,
-    'bundlePolicy': 'balanced',
+    'iceCandidatePoolSize': 10, // Pre-gather more candidates
+    'bundlePolicy': 'max-bundle', // More aggressive bundling
+    'rtcpMuxPolicy': 'require',
   };
 
   Future<void> restartIce() async {
@@ -152,6 +153,23 @@ class WebRTCService {
 
     _peerConnection!.onIceCandidate = (RTCIceCandidate candidate) {
       if (candidate.candidate == null) return;
+
+      // Filter out candidates that are definitely not useful for remote connection
+      final String candStr = candidate.candidate!;
+
+      // Ignore localhost and redundant types if possible
+      if (candStr.contains("127.0.0.1") ||
+          candStr.contains("0.0.0.0") ||
+          candStr.contains("::1")) {
+        return;
+      }
+
+      // If we're already connected, we might not need to send more candidates
+      if (_lastState ==
+          RTCPeerConnectionState.RTCPeerConnectionStateConnected) {
+        return;
+      }
+
       _signaling.sendSignal({
         'type': 'candidate',
         'candidate': candidate.toMap(),
@@ -242,8 +260,15 @@ class WebRTCService {
             );
 
             if (_remoteDescriptionSet) {
-              debugPrint("WebRTC: Adding remote candidate immediately");
-              await _peerConnection!.addCandidate(candidate);
+              if (candidate.candidate?.contains("127.0.0.1") == true ||
+                  candidate.candidate?.contains("0.0.0.0") == true) {
+                debugPrint(
+                  "WebRTC: Ignoring remote local candidate: ${candidate.candidate}",
+                );
+              } else {
+                debugPrint("WebRTC: Adding remote candidate immediately");
+                await _peerConnection!.addCandidate(candidate);
+              }
             } else {
               debugPrint(
                 "WebRTC: Queueing remote candidate (Offer not yet processed)",

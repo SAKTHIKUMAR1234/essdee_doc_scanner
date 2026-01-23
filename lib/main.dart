@@ -18,14 +18,9 @@ class MyApp extends StatelessWidget {
 
   static const channel = MethodChannel('opencv_scanner');
 
-  Future<void> testOpenCV() async {
-    final res = await channel.invokeMethod('ping');
-    print(res); // must print "pong"
-  }
 
   @override
   Widget build(BuildContext context) {
-    testOpenCV();
     return MultiProvider(
       providers: [ChangeNotifierProvider(create: (_) => ConnectionProvider())],
       child: MaterialApp.router(
